@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { loadAll } from './data.js';
+import { sunTexture, planetTexture, moonTexture, starSpriteTexture, galaxyTexture, nebulaTexture, accretionDiskTexture, texUrl } from './textures.js';
+import { hipCutoutUrl, loadCutoutsInBackground, cutoutMask } from './images.js';
 
 const canvas = document.getElementById('canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -20,10 +22,12 @@ controls.enableDamping = true;
 controls.target.set(0, 0, 0);
 controls.enablePan = true;
 
+// lights
 scene.add(new THREE.AmbientLight(0xffffff, 0.4));
 const sunLight = new THREE.PointLight(0xffffff, 2, 200);
 scene.add(sunLight);
 
+// starfield background
 function addStarfield() {
   const geo = new THREE.BufferGeometry();
   const N = 4000;
@@ -42,8 +46,9 @@ function addStarfield() {
 }
 addStarfield();
 
+// state
 let objects = [];
-const objectMeshes = [];
+const objectMeshes = []; // {obj, mesh}
 let selected = null;
 
 const fill = document.getElementById('fill');
@@ -56,15 +61,17 @@ function progress(msg, pct) {
   lstatus.textContent = msg + ' ' + pct + '%';
 }
 
+const spinMeshes = [];
+
 function sizeScale(o) {
   if (o.scaleGroup === 'solar') {
     const r = o.radius_km || 100;
     return Math.max(Math.pow(r, 0.4) * 0.012, 0.05);
   }
-  if (o.category === 'galaxy') return 0.6;
-  if (o.category === 'nebula') return 0.5;
+  if (o.category === 'galaxy') return 2.2;
+  if (o.category === 'nebula') return 2.0;
   if (o.category === 'cluster') return 0.4;
-  if (o.category === 'black_hole') return 0.3;
+  if (o.category === 'black_hole') return 0.6;
   return 0.08;
 }
 
@@ -78,44 +85,116 @@ function buildMeshes() {
   const starObjs = objects.filter(o => o.category === 'star' && o.scaleGroup === 'deep');
   const otherObjs = objects.filter(o => !(o.category === 'star' && o.scaleGroup === 'deep'));
 
-  if (starObjs.length) {
-    const geo = new THREE.BufferGeometry();
-    const pos = new Float32Array(starObjs.length * 3);
-    const col = new Float32Array(starObjs.length * 3);
-    const sizes = new Float32Array(starObjs.length);
-    starObjs.forEach((o, i) => {
-      pos[i*3] = o.scenePos.x; pos[i*3+1] = o.scenePos.y; pos[i*3+2] = o.scenePos.z;
-      const c = new THREE.Color(colorFor(o));
-      col[i*3] = c.r; col[i*3+1] = c.g; col[i*3+2] = c.b;
-      const m = o.mag != null ? o.mag : 6;
-      sizes[i] = Math.max(0.5, (6 - m) * 0.6);
-    });
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    geo.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
-    const mat = new THREE.PointsMaterial({ size: 1.2, vertexColors: true, sizeAttenuation: true });
-    const pts = new THREE.Points(geo, mat);
-    pts.userData.isStars = true;
-    pts.userData.starObjs = starObjs;
-    scene.add(pts);
-    objectMeshes.push({ obj: null, mesh: pts, isPoints: true, starObjs });
+  // Stars as additive sprites: a glow at first, then the real HiPS image
+  for (const o of starObjs) {
+    const m = o.mag != null ? o.mag : 6;
+    const s = Math.max(0.9, (6 - m) * 0.7);
+    const mat = new THREE.SpriteMaterial({ map: starSpriteTexture(), color: colorFor(o), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+    const spr = new THREE.Sprite(mat);
+    spr.position.set(o.scenePos.x, o.scenePos.y, o.scenePos.z);
+    spr.scale.set(s, s, 1);
+    spr.userData.obj = o;
+    scene.add(spr);
+    objectMeshes.push({ obj: o, mesh: spr });
   }
 
   for (const o of otherObjs) {
     const r = sizeScale(o);
-    let geo;
+    let mesh = null;
     if (o.category === 'galaxy') {
-      geo = new THREE.SphereGeometry(r, 12, 12);
+      const mat = new THREE.SpriteMaterial({ map: galaxyTexture(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+      const spr = new THREE.Sprite(mat);
+      spr.scale.set(r * 2, r * 2, 1);
+      spr.position.set(o.scenePos.x, o.scenePos.y, o.scenePos.z);
+      spr.userData.obj = o;
+      scene.add(spr);
+      mesh = spr;
+    } else if (o.category === 'nebula') {
+      const mat = new THREE.SpriteMaterial({ map: nebulaTexture(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.85 });
+      const spr = new THREE.Sprite(mat);
+      spr.scale.set(r * 2.5, r * 2.5, 1);
+      spr.position.set(o.scenePos.x, o.scenePos.y, o.scenePos.z);
+      spr.userData.obj = o;
+      scene.add(spr);
+      mesh = spr;
+    } else if (o.category === 'black_hole') {
+      // black sphere
+      const g = new THREE.SphereGeometry(r, 24, 24);
+      const m = new THREE.MeshBasicMaterial({ color: 0x000000 });
+      const sph = new THREE.Mesh(g, m);
+      sph.position.set(o.scenePos.x, o.scenePos.y, o.scenePos.z);
+      sph.userData.obj = o;
+      scene.add(sph);
+      // accretion disk
+      const ringGeo = new THREE.RingGeometry(r * 1.6, r * 3.2, 64);
+      const ringMat = new THREE.MeshBasicMaterial({ map: accretionDiskTexture(), side: THREE.DoubleSide, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.position.copy(sph.position);
+      ring.rotation.x = Math.PI / 2.2;
+      ring.userData.obj = o;
+      scene.add(ring);
+      // glow
+      const glowGeo = new THREE.SphereGeometry(r * 1.3, 16, 16);
+      const glowMat = new THREE.MeshBasicMaterial({ color: 0xff8844, transparent: true, opacity: 0.15, blending: THREE.AdditiveBlending, depthWrite: false });
+      const glow = new THREE.Mesh(glowGeo, glowMat);
+      glow.position.copy(sph.position);
+      scene.add(glow);
+      mesh = sph;
+      spinMeshes.push(ring);
+    } else if (o.category === 'cluster') {
+      // cluster as small group of points
+      const g = new THREE.SphereGeometry(r, 8, 8);
+      const m = new THREE.MeshStandardMaterial({ color: colorFor(o), emissive: colorFor(o), emissiveIntensity: 0.6, roughness: 0.5 });
+      const sph = new THREE.Mesh(g, m);
+      sph.position.set(o.scenePos.x, o.scenePos.y, o.scenePos.z);
+      sph.userData.obj = o;
+      scene.add(sph);
+      mesh = sph;
     } else {
-      geo = new THREE.SphereGeometry(r, 16, 16);
+      // solar + stars (sun) spheres
+      const isSun = o.name === 'Sun';
+      const seg = isSun ? 48 : 32;
+      const geo = new THREE.SphereGeometry(r, seg, seg);
+      let mat;
+      if (isSun) {
+        mat = new THREE.MeshBasicMaterial({ map: sunTexture() });
+      } else if (o.category === 'star') {
+        mat = new THREE.MeshBasicMaterial({ color: colorFor(o), map: null });
+        // emissive via basic with color
+      } else if (o.category === 'moon') {
+        mat = new THREE.MeshStandardMaterial({ map: moonTexture(), roughness: 0.9, metalness: 0.0 });
+      } else if (o.category === 'planet') {
+        mat = new THREE.MeshStandardMaterial({ map: planetTexture(o.name), roughness: 0.7, metalness: 0.05 });
+      } else {
+        mat = new THREE.MeshStandardMaterial({ color: colorFor(o), roughness: 0.6 });
+      }
+      if (o.category === 'star' && !isSun) {
+        mat = new THREE.MeshBasicMaterial({ color: colorFor(o) });
+      }
+      const sph = new THREE.Mesh(geo, mat);
+      sph.position.set(o.scenePos.x, o.scenePos.y, o.scenePos.z);
+      sph.userData.obj = o;
+      scene.add(sph);
+      mesh = sph;
+      spinMeshes.push(sph);
+      // Saturn ring
+      if (o.name === 'Saturn') {
+        const ringGeo = new THREE.RingGeometry(r * 1.5, r * 2.6, 64);
+        const ringTex = new THREE.TextureLoader().load(texUrl('2k_saturn_ring_alpha.png'));
+        ringTex.colorSpace = THREE.SRGBColorSpace;
+        const ringMat = new THREE.MeshBasicMaterial({ map: ringTex, alphaMap: ringTex, side: THREE.DoubleSide, transparent: true, depthWrite: false, color: 0xddccaa });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.position.copy(sph.position);
+        ring.rotation.x = Math.PI / 2.3;
+        ring.userData.obj = o;
+        scene.add(ring);
+        spinMeshes.push(ring);
+      }
     }
-    const mat = new THREE.MeshStandardMaterial({ color: colorFor(o), emissive: o.category === 'star' ? colorFor(o) : 0x000000, emissiveIntensity: o.category === 'star' ? 1.5 : 0, roughness: 0.6 });
-    if (o.name === 'Sun') { mat.emissiveIntensity = 3; }
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(o.scenePos.x, o.scenePos.y, o.scenePos.z);
-    mesh.userData.obj = o;
-    scene.add(mesh);
-    objectMeshes.push({ obj: o, mesh });
+    if (mesh) {
+      mesh.userData.obj = o;
+      objectMeshes.push({ obj: o, mesh });
+    }
   }
 }
 
@@ -142,28 +221,34 @@ function showInfo(o) {
   if (o.description) add2('توضیح', o.description);
   if (o.url) add2('منبع', `<a href="${o.url}" target="_blank" style="color:#4af">spacecatalog</a>`);
   panel.innerHTML = `<h2>${o.name}</h2>` + r2.join('');
+  // move camera? no
 }
 
+// Raycaster interaction
 const raycaster = new THREE.Raycaster();
 raycaster.params.Points = { threshold: 1.5 };
 const mouse = new THREE.Vector2();
 
 function onPointerDown(e) {
-  if (renderer.xr.isPresenting) return;
+  if (renderer.xr.isPresenting) return; // handled by controllers
   mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
   mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
   raycaster.setFromCamera(mouse, camera);
   const hits = raycaster.intersectObjects(scene.children, true);
+  // find first hit with userData.obj or points
   for (const h of hits) {
     if (h.object.userData && h.object.userData.obj) { showInfo(h.object.userData.obj); return; }
     if (h.object.userData && h.object.userData.isStars) {
+      // find nearest star
       const starObjs = h.object.userData.starObjs;
+      // use index if available
       if (h.index != null && starObjs[h.index]) { showInfo(starObjs[h.index]); return; }
     }
   }
 }
 window.addEventListener('pointerdown', onPointerDown);
 
+// WebXR controllers
 const controller0 = renderer.xr.getController(0);
 const controller1 = renderer.xr.getController(1);
 scene.add(controller0, controller1);
@@ -177,9 +262,11 @@ function makeRay(controller) {
 makeRay(controller0); makeRay(controller1);
 
 function onSelect(controller) {
+  // raycast from controller
   const tempMatrix = new THREE.Matrix4();
   tempMatrix.identity().extractRotation(controller.matrixWorld);
   const ray = new THREE.Ray();
+  // origin = controller position
   const origin = new THREE.Vector3();
   controller.getWorldPosition(origin);
   const dir = new THREE.Vector3(0,0,-1).applyMatrix4(tempMatrix);
@@ -197,9 +284,14 @@ function onSelect(controller) {
 controller0.addEventListener('select', () => onSelect(controller0));
 controller1.addEventListener('select', () => onSelect(controller1));
 
+// Locomotion via gamepads
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = clock.getDelta();
+  // gentle spin
+  for (const m of spinMeshes) {
+    m.rotation.y += dt * 0.3;
+  }
   if (renderer.xr.isPresenting) {
     controls.enabled = false;
   } else {
@@ -212,13 +304,17 @@ renderer.setAnimationLoop(() => {
       for (const src of session.inputSources) {
         const gp = src.gamepad;
         if (!gp) continue;
+        // left stick move
         const axes = gp.axes;
         if (axes.length >= 2) {
+          // determine hand
           const isLeft = src.handedness === 'left';
           if (isLeft) {
             const x = axes[2] !== undefined ? axes[2] : axes[0];
             const y = axes[3] !== undefined ? axes[3] : axes[1];
+            // move dolly
             const speed = 4;
+            // forward/back in camera direction
             const forward = new THREE.Vector3();
             camera.getWorldDirection(forward);
             forward.y = 0; forward.normalize();
@@ -226,6 +322,7 @@ renderer.setAnimationLoop(() => {
             dolly.position.addScaledVector(forward, -y * speed * dt);
             dolly.position.addScaledVector(right, x * speed * dt);
           } else {
+            // right stick snap turn
             const x = axes[2] !== undefined ? axes[2] : axes[0];
             if (Math.abs(x) > 0.6) {
               dolly.rotation.y -= x * 2.5 * dt;
@@ -238,6 +335,7 @@ renderer.setAnimationLoop(() => {
   renderer.render(scene, camera);
 });
 
+// VR button
 document.getElementById('entervr').addEventListener('click', async () => {
   if (navigator.xr) {
     const supported = await navigator.xr.isSessionSupported('immersive-vr');
@@ -258,16 +356,49 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
+// Load data
 (async () => {
+  let failed = [];
   try {
-    objects = await loadAll(progress);
+    const res = await loadAll(progress);
+    objects = res.objects;
+    failed = res.failed || [];
     buildMeshes();
-    loading.style.display = 'none';
+    // legend
     const cats = {};
     objects.forEach(o => { cats[o.category] = (cats[o.category]||0)+1; });
-    document.getElementById('legend').innerHTML = Object.entries(cats).map(([k,v])=>`${k}: ${v}`).join('<br>');
+    let legendHtml = Object.entries(cats).map(([k,v])=>`${k}: ${v}`).join('<br>');
+    if (failed.length) {
+      legendHtml += `<div style="margin-top:6px;color:#fa4">دریافت از اینترنت کامل نشد: ${failed.join('، ')}</div>`;
+    }
+    legendHtml += '<div id="imgstat" style="margin-top:6px;color:#8cf">عکس واقعی: 0</div>';
+    document.getElementById('legend').innerHTML = legendHtml;
+
+    // Real images from HiPS2FITS (DSS2) for stars, galaxies and nebulae.
+    const order = { galaxy: 0, nebula: 1, star: 2 };
+    const cutoutItems = objectMeshes
+      .filter(({ obj }) => obj && ['star', 'galaxy', 'nebula'].includes(obj.category))
+      .map(({ obj, mesh }) => ({ obj, mesh, url: hipCutoutUrl(obj) }))
+      .filter((it) => it.url)
+      .sort((a, b) => (order[a.obj.category] - order[b.obj.category]) || ((a.obj.mag ?? 9) - (b.obj.mag ?? 9)));
+    const imgstat = document.getElementById('imgstat');
+    const total = cutoutItems.length;
+    let loadedCount = 0;
+    loadCutoutsInBackground(cutoutItems, ({ mesh }, tex) => {
+      const mat = mesh.material;
+      mat.map = tex;
+      mat.alphaMap = cutoutMask();
+      mat.color.set(0xffffff);
+      mat.opacity = 1;
+      mat.needsUpdate = true;
+      loadedCount++;
+      if (imgstat) imgstat.textContent = `عکس واقعی: ${loadedCount} از ${total}`;
+    });
   } catch (e) {
     console.error(e);
     lstatus.textContent = 'خطا: ' + e.message;
+  } finally {
+    // never stay stuck on the loading screen
+    loading.style.display = 'none';
   }
 })();
