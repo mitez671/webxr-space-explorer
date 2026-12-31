@@ -14,14 +14,27 @@ jobs:
 
       - name: Download files
         run: |
-          set -euo pipefail
+          exec > >(tee sync-log.txt) 2>&1
+          set -u -x
           mkdir -p public/textures
+          status=0
           fetch() {
             page="$1"
             out="$2"
-            link=$(curl -fsSL -A "Mozilla/5.0" "https://tmpfiles.org/$page" | grep -o 'https://tmpfiles.org/dl/[^"]*' | head -n 1)
-            echo "fetch $page -> $out"
-            curl -fsSL -A "Mozilla/5.0" -o "$out" "$link"
+            echo "page=$page"
+            curl -sSL -A "Mozilla/5.0" "https://tmpfiles.org/$page" -o page.html
+            echo "page-curl=$?"
+            head -c 300 page.html; echo
+            link=$(grep -o 'https://tmpfiles.org/dl/[^"]*' page.html | head -n 1)
+            echo "link=$link"
+            if [ -n "$link" ]; then
+              curl -sSL -A "Mozilla/5.0" -o "$out" "$link"
+              rc=$?
+              echo "dl-curl=$rc size=$(stat -c %s "$out" 2>/dev/null)"
+              [ "$rc" = 0 ] || status=1
+            else
+              status=1
+            fi
           }
           fetch webxr-space-explorer-host.zip webxr-space-explorer-host.zip
           fetch wbewAw0kR8GS/2k_mars.jpg public/textures/2k_mars.jpg
@@ -35,13 +48,17 @@ jobs:
           fetch wmekAA0bR1xm/2k_moon.jpg public/textures/2k_moon.jpg
           fetch wweOAr0FRmEw/2k_uranus.jpg public/textures/2k_uranus.jpg
           fetch wKehAC0eRhpF/2k_venus_surface.jpg public/textures/2k_venus_surface.jpg
+          rm -f page.html
           ls -l public/textures webxr-space-explorer-host.zip
+          exit $status
 
       - name: Commit files
+        if: always()
         run: |
+          exec >> sync-log.txt 2>&1
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public/textures webxr-space-explorer-host.zip
+          git add public/textures webxr-space-explorer-host.zip sync-log.txt
           if git diff --cached --quiet; then
             echo "nothing to commit"
           else
