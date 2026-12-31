@@ -1,0 +1,50 @@
+name: Sync texture assets and host zip
+
+on: push
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download files
+        run: |
+          set -euo pipefail
+          mkdir -p public/textures
+          fetch() {
+            page="$1"
+            out="$2"
+            link=$(curl -fsSL -A "Mozilla/5.0" "https://tmpfiles.org/$page" | grep -o 'https://tmpfiles.org/dl/[^"]*' | head -n 1)
+            echo "fetch $page -> $out"
+            curl -fsSL -A "Mozilla/5.0" -o "$out" "$link"
+          }
+          fetch webxr-space-explorer-host.zip webxr-space-explorer-host.zip
+          fetch wbewAw0kR8GS/2k_mars.jpg public/textures/2k_mars.jpg
+          fetch wze0A90ARIBW/2k_earth_daymap.jpg public/textures/2k_earth_daymap.jpg
+          fetch wUefAE0uRMs0/2k_jupiter.jpg public/textures/2k_jupiter.jpg
+          fetch wnexAD0fRpky/2k_neptune.jpg public/textures/2k_neptune.jpg
+          fetch wmeqAC0XRH4Y/2k_mercury.jpg public/textures/2k_mercury.jpg
+          fetch weeOAl0URSmr/2k_saturn.jpg public/textures/2k_saturn.jpg
+          fetch wjeZA40zRUqT/2k_saturn_ring_alpha.png public/textures/2k_saturn_ring_alpha.png
+          fetch wJeJAY0wRJNV/2k_sun.jpg public/textures/2k_sun.jpg
+          fetch wmekAA0bR1xm/2k_moon.jpg public/textures/2k_moon.jpg
+          fetch wweOAr0FRmEw/2k_uranus.jpg public/textures/2k_uranus.jpg
+          fetch wKehAC0eRhpF/2k_venus_surface.jpg public/textures/2k_venus_surface.jpg
+          ls -l public/textures webxr-space-explorer-host.zip
+
+      - name: Commit files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/textures webxr-space-explorer-host.zip
+          if git diff --cached --quiet; then
+            echo "nothing to commit"
+          else
+            git commit -m "Add real texture assets and host zip"
+            git push
+          fi
