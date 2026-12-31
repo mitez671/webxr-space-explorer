@@ -30,6 +30,13 @@ The output goes to `dist/`. Upload `dist/` to any static host (HTTPS is required
 - Stars, galaxies, nebulae, clusters, black holes: from spacecatalog.org API.
 - Solar system: linear scale (1 AU ≈ 8 units). Deep-sky objects: logarithmic compression so they stay reachable.
 
+## Textures
+
+Planet, moon and sun textures are derived from Solar System Scope (CC BY 4.0) and NASA imagery.
+Attribution: Solar System Scope textures, https://solarsystemscope.com/textures/.
+
+Stars, galaxies and nebulae show a real sky cutout at their RA/Dec from the DSS2 survey, fetched from the CDS HiPS2FITS service (https://alasky.cds.unistra.fr/hips-image-services/hips2fits). Images are loaded in the background after the scene opens and are cached in the browser with the Cache API, so later visits are fast.
+
 ## License
 
 MIT
